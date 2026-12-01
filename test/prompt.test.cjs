@@ -202,3 +202,35 @@ test("Cursor workspace mapping", () => {
   assert.equal(AAB.cursorWorkspace("x", "other", map), "other-dir");
   assert.equal(AAB.cursorWorkspace("x", "unmapped", map), "unmapped");
 });
+
+test("default template matches the built-in prompt; custom templates fill tokens", () => {
+  const t = thread();
+  assert.equal(AAB.buildPrompt(t, { template: AAB.DEFAULT_TEMPLATE }), AAB.buildPrompt(t));
+  const p = AAB.buildPrompt(t, { template: "Fix {{file}}:{{line}} per @{{author}}:\n\n{{comment}}\n\n{{link}}" });
+  assert.equal(p, "Fix src/search.ts:52 per @alice:\n\nUse a Map here instead of an object.\n\nhttps://github.com/acme/web/pull/42#discussion_r1");
+});
+
+test("template sections drop cleanly when a value is missing", () => {
+  const tpl = "Top\n{{#branch}}Branch: {{branch}}{{/branch}}\n{{^branch}}No branch{{/branch}}\nEnd\n\n{{#code}}\nCode:\n{{code}}\n{{/code}}\n\nTail";
+  assert.equal(AAB.buildPrompt(thread({ diffHunk: "" }), { template: tpl }), "Top\nBranch: feat/search\nEnd\n\nTail");
+  assert.equal(AAB.buildPrompt(thread({ headRef: null, diffHunk: "@@ -1 +1 @@\n+x" }), { template: tpl }),
+    "Top\nNo branch\nEnd\n\nCode:\n```diff\n@@ -1 +1 @@\n+x\n```\n\nTail");
+});
+
+test("comment text is never treated as template syntax", () => {
+  const t = thread({ comments: [{ id: 1, author: "a", body: "see {{file}} and {{#code}}x{{/code}} $& $1", url: "u" }] });
+  assert.match(AAB.buildPrompt(t, { template: "{{comment}}" }), /^see \{\{file\}\} and \{\{#code\}\}x\{\{\/code\}\} \$& \$1$/);
+});
+
+test("unknown tokens are kept and reported", () => {
+  assert.equal(AAB.buildPrompt(thread(), { template: "{{titel}} {{title}}" }), "{{titel}} Speed up search");
+  assert.deepEqual(AAB.unknownTokens("{{titel}} {{#fiel}}x{{/fiel}} {{code}}"), ["titel", "fiel"]);
+});
+
+test("custom templates still get shortened to fit the link limits", () => {
+  const huge = "x".repeat(6000);
+  const many = Array.from({ length: 4 }, (_, i) => ({ id: i + 1, author: `u${i}`, body: huge, url: `u${i}` }));
+  const r = AAB.promptFor("t3", thread({ comments: many }), { template: "Please fix.\n\n{{thread}}" });
+  assert.ok(r.prompt && r.truncated && AAB.fitsT3(r.prompt));
+  assert.ok(r.prompt.startsWith("Please fix."));
+});

@@ -73,7 +73,7 @@
   }
 
   function getSettings() {
-    return chrome.storage.sync.get({ instruction: "", t3Provider: "", t3Model: "", cursorWorkspaces: "" });
+    return chrome.storage.sync.get({ template: "", instruction: "", t3Provider: "", t3Model: "", cursorWorkspaces: "" });
   }
 
   // ---------- actions ----------
@@ -111,7 +111,7 @@
       }
       const settings = await getSettings();
       const data = res.data;
-      const r = AAB.promptFor(target, data, { instruction: settings.instruction });
+      const r = AAB.promptFor(target, data, { template: settings.template, instruction: settings.instruction });
 
       if (target === "copy") {
         if (await copyText(r.prompt)) flashDone(button);

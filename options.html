@@ -21,6 +21,15 @@
   #status { margin-left:10px; font-size:13px; }
   #status.ok { color:var(--ok); }
   a { color:var(--accent); }
+  textarea.tall { min-height:360px; }
+  code { font:12px ui-monospace,SFMono-Regular,Menlo,monospace; }
+  button.link { all:unset; margin-left:4px; color:var(--accent); cursor:pointer; text-decoration:underline; }
+  .warn { color:#d1242f; font-size:13px; margin:6px 0 0; }
+  details { margin-top:10px; }
+  summary { cursor:pointer; color:var(--muted); font-size:13px; }
+  dl { display:grid; grid-template-columns:max-content 1fr; gap:2px 12px; margin:8px 0 0; font-size:13px; }
+  dt { font:12px ui-monospace,SFMono-Regular,Menlo,monospace; } dd { margin:0; color:var(--muted); }
+  pre { margin:8px 0 0; padding:10px; border:1px solid var(--border); border-radius:6px; white-space:pre-wrap; overflow-wrap:anywhere; font:12px/1.45 ui-monospace,SFMono-Regular,Menlo,monospace; max-height:420px; overflow:auto; }
   @media (max-width:520px) { .row { flex-direction:column; gap:0; } }
 </style>
 </head>
@@ -31,9 +40,23 @@
 
 
   <h2>Prompt</h2>
-  <label for="instruction">Instruction at the end of the prompt</label>
-  <textarea id="instruction" spellcheck="true"></textarea>
-  <p class="hint">Leave empty to use the default.</p>
+  <label for="template">Prompt template</label>
+  <textarea id="template" class="tall" spellcheck="false"></textarea>
+  <p class="hint">
+    Used by all three buttons. <code>{{name}}</code> is replaced with text from GitHub.
+    <code>{{#name}}…{{/name}}</code> is kept only when that value exists, <code>{{^name}}…{{/name}}</code> only when it doesn't.
+    Lines left empty by a removed section disappear.
+    <button id="reset" type="button" class="link">Reset to default</button>
+  </p>
+  <p id="warn" class="warn" role="alert" hidden></p>
+  <details>
+    <summary>Placeholders</summary>
+    <dl id="tokens"></dl>
+  </details>
+  <details>
+    <summary>Preview with a sample comment</summary>
+    <pre id="preview"></pre>
+  </details>
 
   <h2>T3 Code</h2>
   <div class="row">

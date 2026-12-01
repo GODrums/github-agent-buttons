@@ -8,7 +8,7 @@ Chrome extension (Manifest V3, no build step) that adds three icon buttons to ev
 | Cursor logo | Opens `cursor://anysphere.cursor-deeplink/prompt?workspace=…&text=…`, which pre-fills the chat in the window whose folder matches. |
 | Copy | Copies the full prompt to the clipboard. |
 
-The prompt includes the PR, branch, file and line, the code the comment points at, the whole thread as the original markdown, the comment link and an instruction you can customise.
+The prompt includes the PR, branch, file and line, the code the comment points at, the whole thread as the original markdown, the comment link and an instruction. The whole text comes from a template you can edit on the settings page (see below).
 
 ## Install
 
@@ -38,6 +38,18 @@ All requests are same-origin from the content script, so they carry your GitHub 
 
 A `MutationObserver` re-adds buttons when GitHub navigates or re-renders a thread.
 
+## Prompt template
+
+The settings page holds the full prompt as a template, prefilled with the default, so small changes don't mean starting over. It applies to all three buttons.
+
+- `{{name}}` inserts a value: `repo`, `number`, `title`, `branch`, `base`, `file`, `location`, `line`, `code` (fenced diff), `thread` (all comments with authors), `author`, `comment` and `link` (of the comment you clicked).
+- `{{#name}}…{{/name}}` keeps its content only when the value exists; `{{^name}}…{{/name}}` only when it doesn't. `outdated` and `replies` exist only as sections.
+- A line left empty by a removed section disappears, so optional lines need no extra care.
+- Text from GitHub is inserted last and never read as template syntax. Misspelled placeholders are flagged on the settings page and stay in the prompt as typed.
+- Long threads are still shortened to fit each app's link limit: `code`, `thread` and `comment` get smaller, the rest of your template is kept.
+
+Saving the unchanged default stores nothing, so improvements to the default reach you on update. **Reset to default** brings it back.
+
 ## Limits handled
 
 - **T3 Code** refuses prompts over 8,000 characters. **Cursor** refuses links whose encoded text is over 10,000 characters. Long threads are shortened step by step: smaller code excerpt, then no code, then only first, focused and last comment, then shorter bodies. When that happens the full prompt is also copied.
@@ -50,7 +62,7 @@ A `MutationObserver` re-adds buttons when GitHub navigates or re-renders a threa
 npm test   # node >= 20, no dependencies
 ```
 
-`src/prompt.js` holds the prompt and link logic (pure, unit-tested against copies of each app's link parser). `src/content.js` handles DOM placement and clicks. `src/github-page.js` reads threads from github.com's own endpoints. `options.html` and `src/options.js` are the settings page (instruction, T3 Code provider/model, Cursor folder mapping).
+`src/prompt.js` holds the prompt and link logic (pure, unit-tested against copies of each app's link parser). `src/content.js` handles DOM placement and clicks. `src/github-page.js` reads threads from github.com's own endpoints. `options.html` and `src/options.js` are the settings page (prompt template with live preview, T3 Code provider/model, Cursor folder mapping).
 
 ## License and trademarks
 

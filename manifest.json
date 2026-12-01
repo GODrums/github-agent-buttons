@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Agent Buttons for GitHub",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Adds T3 Code, Cursor and copy-prompt buttons to GitHub pull request review comments.",
   "icons": {
     "16": "icons/ext-16.png",

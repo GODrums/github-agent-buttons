@@ -79,54 +79,144 @@
     return text.slice(0, Math.max(0, max)).trimEnd() + "\n… (truncated, see the comment link)";
   }
 
+  // ---------- template ----------
+  //
+  // {{name}} inserts a value. {{#name}}…{{/name}} keeps its content only when
+  // the value is present, {{^name}}…{{/name}} only when it is missing. A line
+  // left empty by a removed section disappears, and a section tag alone on its
+  // line takes no space.
+
+  const DEFAULT_TEMPLATE = `Address this pull request review comment.
+
+PR: {{repo}}#{{number}}{{#title}} — {{title}}{{/title}}
+{{#branch}}Branch: {{branch}}{{#base}} (into {{base}}){{/base}}{{/branch}}
+{{#file}}File: {{file}}{{#location}} ({{location}}){{/location}}{{/file}}
+{{#outdated}}Note: GitHub marks this comment as outdated, so the code may have changed since it was written.{{/outdated}}
+
+{{#code}}
+{{#file}}Code from {{file}}{{/file}}{{^file}}Code the comment refers to{{/file}}{{#line}}, ending at line {{line}} (the commented line){{/line}}{{^line}} (the last line is the commented line){{/line}}:
+{{code}}
+{{/code}}
+
+{{#replies}}Review thread (oldest first):{{/replies}}{{^replies}}Review comment:{{/replies}}
+
+{{thread}}
+
+{{#link}}Comment link: {{link}}{{/link}}
+
+${DEFAULT_INSTRUCTION}`;
+
+  const TEMPLATE_TOKENS = {
+    repo: "owner/repo",
+    number: "pull request number",
+    title: "pull request title",
+    branch: "head branch",
+    base: "base branch",
+    file: "file path",
+    location: '"line 52" or "whole file"',
+    line: "commented line number",
+    outdated: "set when GitHub marks the comment outdated (use as a section)",
+    code: "the code excerpt as a fenced diff block",
+    replies: "set when the thread has more than one comment (use as a section)",
+    thread: "every comment in the thread, oldest first, with authors",
+    author: "author of the comment you clicked",
+    comment: "text of the comment you clicked",
+    link: "link to the comment you clicked",
+  };
+
+  const SECTION = /\{\{([#^])(\w+)\}\}((?:(?!\{\{[#^]\2\}\})[\s\S])*?)\{\{\/\2\}\}/;
+  const DROPPED = "\u0000"; // marks where a section was removed
+
+  function renderTemplate(template, values) {
+    const present = (name) => {
+      const v = values[name];
+      return v != null && v !== false && v !== "";
+    };
+    // Section tags alone on a line take their line break with them.
+    let out = clean(template).replace(/^[ \t]*(\{\{[#^/]\w+\}\})[ \t]*(?:\n|$)/gm, "$1");
+    for (let guard = 0; guard < 500; guard++) {
+      const m = SECTION.exec(out);
+      if (!m) break;
+      const keep = (m[1] === "#") === present(m[2]);
+      out = out.slice(0, m.index) + (keep ? m[3] : DROPPED) + out.slice(m.index + m[0].length);
+    }
+    out = out
+      .split("\n")
+      .filter((line) => !(line.includes(DROPPED) && !line.replaceAll(DROPPED, "").trim()))
+      .join("\n")
+      .replaceAll(DROPPED, "")
+      .replace(/\n{3,}/g, "\n\n");
+    // Values go in last, so text from GitHub is never read as template syntax.
+    return out.replace(/\{\{(\w+)\}\}/g, (tag, name) =>
+      Object.hasOwn(values, name) && typeof values[name] !== "boolean" ? String(values[name] ?? "") : tag,
+    );
+  }
+
+  // Template tokens that aren't recognised, for the settings page.
+  function unknownTokens(template) {
+    const names = [...String(template).matchAll(/\{\{[#^/]?(\w+)\}\}/g)].map((m) => m[1]);
+    return [...new Set(names.filter((n) => !Object.hasOwn(TEMPLATE_TOKENS, n)))];
+  }
+
+  function templateFor(opts) {
+    const custom = clean(opts.template).trim();
+    if (custom) return custom;
+    // Before templates there was only a custom instruction setting.
+    const instruction = sanitize(opts.instruction);
+    return instruction ? DEFAULT_TEMPLATE.replace(DEFAULT_INSTRUCTION, () => instruction) : DEFAULT_TEMPLATE;
+  }
+
   /**
+   * opts.template: the prompt template (empty uses DEFAULT_TEMPLATE)
    * opts.hunkLines: Infinity | number (0 drops the code block)
    * opts.replies: "all" | "ends" (first comment, focused comment, last reply)
    * opts.bodyMax: max characters per comment body
    */
   function buildPrompt(t, opts = {}) {
     const hunkLines = opts.hunkLines ?? Infinity;
-    const replies = opts.replies ?? "all";
     const bodyMax = opts.bodyMax ?? Infinity;
-    const instruction = sanitize(opts.instruction) || DEFAULT_INSTRUCTION;
 
-    const out = ["Address this pull request review comment.", ""];
-    out.push(`PR: ${t.owner}/${t.repo}#${t.number}${t.prTitle ? ` — ${sanitize(t.prTitle)}` : ""}`);
-    if (t.headRef) out.push(`Branch: ${t.headRef}${t.baseRef ? ` (into ${t.baseRef})` : ""}`);
-    const where = describeLocation(t);
-    if (t.path) out.push(`File: ${t.path}${where ? ` (${where})` : ""}`);
-    if (t.outdated) {
-      out.push("Note: GitHub marks this comment as outdated, so the code may have changed since it was written.");
-    }
-
+    let code = "";
     if (t.diffHunk && hunkLines > 0) {
       const hunk = sanitizeCode(trimHunk(t.diffHunk, hunkLines));
       const fence = fenceFor(hunk);
-      const source = t.path ? `Code from ${t.path}` : "Code the comment refers to";
-      const end = t.line != null ? `, ending at line ${t.line} (the commented line)` : " (the last line is the commented line)";
-      out.push("", `${source}${end}:`, `${fence}diff`, hunk, fence);
+      code = `${fence}diff\n${hunk}\n${fence}`;
     }
 
     let comments = t.comments;
     let omitted = 0;
-    if (replies === "ends" && comments.length > 3) {
+    if (opts.replies === "ends" && comments.length > 3) {
       const keep = new Set([comments[0].id, t.focusId, comments[comments.length - 1].id]);
       const kept = comments.filter((c) => keep.has(c.id));
       omitted = comments.length - kept.length;
       comments = kept;
     }
-
-    out.push("", comments.length > 1 ? "Review thread (oldest first):" : "Review comment:");
+    const blocks = [];
     comments.forEach((c, i) => {
-      if (omitted && i === 1) out.push("", `(${omitted} more ${omitted === 1 ? "reply" : "replies"} omitted, see the comment link)`);
+      if (omitted && i === 1) blocks.push(`(${omitted} more ${omitted === 1 ? "reply" : "replies"} omitted, see the comment link)`);
       const focus = t.comments.length > 1 && c.id === t.focusId && c.id !== t.comments[0].id ? " ← focus on this one" : "";
-      out.push("", `@${c.author}${focus}:`, truncate(sanitize(c.body), bodyMax));
+      blocks.push(`@${c.author}${focus}:\n${truncate(sanitize(c.body), bodyMax)}`);
     });
 
     const focusComment = t.comments.find((c) => c.id === t.focusId) ?? t.comments[0];
-    if (focusComment?.url) out.push("", `Comment link: ${focusComment.url}`);
-    out.push("", instruction);
-    return sanitize(out.join("\n"));
+    const values = {
+      repo: `${t.owner}/${t.repo}`,
+      number: t.number,
+      title: sanitize(t.prTitle),
+      branch: t.headRef ?? "",
+      base: t.baseRef ?? "",
+      file: t.path ?? "",
+      location: describeLocation(t) ?? "",
+      line: t.line ?? "",
+      outdated: !!t.outdated,
+      code,
+      replies: t.comments.length > 1,
+      thread: blocks.join("\n\n"),
+      author: focusComment?.author ?? "",
+      comment: focusComment ? truncate(sanitize(focusComment.body), bodyMax) : "",
+      link: focusComment?.url ?? "",
+    };
+    return sanitize(renderTemplate(templateFor(opts), values));
   }
 
   // Progressively smaller versions of the prompt, fullest first.
@@ -196,6 +286,10 @@
 
   globalThis.AAB = {
     DEFAULT_INSTRUCTION,
+    DEFAULT_TEMPLATE,
+    TEMPLATE_TOKENS,
+    renderTemplate,
+    unknownTokens,
     T3_MAX_PROMPT,
     CURSOR_MAX_ENCODED,
     sanitize,
